@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, KeyboardEvent } from "react";
+import { useState, KeyboardEvent } from "react";
 import {
   Mic,
   MicOff,
@@ -28,13 +28,10 @@ export default function AnswerBox({
   onSkip,
   isLoading = false,
   disabled = false,
-  questionId,
-  questionText,
 }: AnswerBoxProps) {
   const [answer, setAnswer] = useState<string>("");
   const {
     isListening,
-    transcript,
     interimTranscript,
     isSupported,
     error: speechError,
@@ -42,20 +39,9 @@ export default function AnswerBox({
     stopListening,
     resetTranscript,
     setTranscript,
-  } = useSpeechToText();
-
-  // Reset answer when moving to a new question
-  useEffect(() => {
-    setAnswer("");
-    resetTranscript();
-  }, [questionId, resetTranscript]);
-
-  // Sync transcript into answer textarea
-  useEffect(() => {
-    if (transcript) {
-      setAnswer(transcript);
-    }
-  }, [transcript]);
+  } = useSpeechToText({
+    onTranscript: setAnswer,
+  });
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;

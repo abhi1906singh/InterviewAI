@@ -1,6 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useSyncExternalStore,
+} from "react";
 
 interface SpeechRecognitionEvent {
   resultIndex: number;
@@ -41,21 +47,36 @@ declare global {
   }
 }
 
-export function useSpeechToText() {
+interface UseSpeechToTextOptions {
+  onTranscript?: (transcript: string) => void;
+}
+
+export function useSpeechToText(options?: UseSpeechToTextOptions) {
+  const isSupported = useSyncExternalStore(
+    () => () => {},
+    () =>
+      typeof window !== "undefined" &&
+      !!(window.SpeechRecognition || window.webkitSpeechRecognition),
+    () => false,
+  );
+
   const [isListening, setIsListening] = useState<boolean>(false);
   const [transcript, setTranscript] = useState<string>("");
   const [interimTranscript, setInterimTranscript] = useState<string>("");
-  const [isSupported, setIsSupported] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const optionsRef = useRef(options);
+
+  useEffect(() => {
+    optionsRef.current = options;
+  }, [options]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
       const SpeechRecognition =
         window.SpeechRecognition || window.webkitSpeechRecognition;
       if (SpeechRecognition) {
-        setIsSupported(true);
         const recognition = new SpeechRecognition();
         recognition.continuous = true;
         recognition.interimResults = true;
@@ -80,9 +101,13 @@ export function useSpeechToText() {
           }
 
           if (finalChunk) {
-            setTranscript((prev) =>
-              prev ? `${prev} ${finalChunk.trim()}` : finalChunk.trim(),
-            );
+            setTranscript((prev) => {
+              const updated = prev
+                ? `${prev} ${finalChunk.trim()}`
+                : finalChunk.trim();
+              optionsRef.current?.onTranscript?.(updated);
+              return updated;
+            });
           }
           setInterimTranscript(currentInterim);
         };
@@ -103,8 +128,6 @@ export function useSpeechToText() {
         };
 
         recognitionRef.current = recognition;
-      } else {
-        setIsSupported(false);
       }
     }
 

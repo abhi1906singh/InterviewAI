@@ -1,32 +1,28 @@
 "use client";
 
 import { useState, useEffect, useCallback, Suspense } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Sparkles,
-  ArrowRight,
-  ArrowLeft,
   Clock,
   Award,
   CheckCircle2,
   AlertCircle,
-  HelpCircle,
   Play,
   Pause,
-  RotateCcw,
   Trophy,
   ChevronRight,
-  FileText,
   Loader2,
   ThumbsUp,
   Lightbulb,
   Volume2,
   Printer,
-  SkipForward,
   PlayCircle,
 } from "lucide-react";
 import AnswerBox from "../components/AnswerBox";
+import AIInterviewerCard from "../components/AIInterviewerCard";
+import { useTextToSpeech } from "../hooks/useTextToSpeech";
 
 interface QuestionData {
   id: string;
@@ -53,6 +49,16 @@ interface SessionData {
   questions: QuestionData[];
 }
 
+interface RecentSession {
+  id: string;
+  role: string;
+  difficulty: string;
+  status: string;
+  _count?: {
+    questions: number;
+  };
+}
+
 interface EvaluationResult {
   score: number;
   feedback: string;
@@ -63,88 +69,156 @@ interface EvaluationResult {
 
 function InterviewRoom() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const sessionId = searchParams.get("session");
 
   const [session, setSession] = useState<SessionData | null>(null);
-  const [recentSessions, setRecentSessions] = useState<any[]>([]);
+  const [recentSessions, setRecentSessions] = useState<RecentSession[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
-  const [currentEvaluation, setCurrentEvaluation] = useState<EvaluationResult | null>(null);
-  const [showEvaluationModal, setShowEvaluationModal] = useState<boolean>(false);
-  const [isInterviewFinished, setIsInterviewFinished] = useState<boolean>(false);
+  const [currentEvaluation, setCurrentEvaluation] =
+    useState<EvaluationResult | null>(null);
+  const [showEvaluationModal, setShowEvaluationModal] =
+    useState<boolean>(false);
+  const [isInterviewFinished, setIsInterviewFinished] =
+    useState<boolean>(false);
   const [showHint, setShowHint] = useState<boolean>(false);
-  const [isSpeakingQuestion, setIsSpeakingQuestion] = useState<boolean>(false);
+
+  // Text-to-Speech Voice Engine
+  const {
+    isSpeaking,
+    isPaused,
+    isSupported: isTTSSupported,
+    persona,
+    rate: ttsRate,
+    speak: speakQuestion,
+    pause: pauseQuestionSpeech,
+    resume: resumeQuestionSpeech,
+    stop: stopQuestionSpeech,
+    setPersona,
+    setRate: setTTSRate,
+  } = useTextToSpeech();
+
+  const [autoRead, setAutoRead] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return localStorage.getItem("interviewai_auto_read") === "true";
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+
+  const handleToggleAutoRead = (val: boolean) => {
+    setAutoRead(val);
+    try {
+      localStorage.setItem("interviewai_auto_read", val.toString());
+    } catch {
+      // Ignore
+    }
+  };
 
   // Timer state (3 minutes = 180 seconds per question)
   const [timeLeft, setTimeLeft] = useState<number>(180);
   const [isTimerRunning, setIsTimerRunning] = useState<boolean>(true);
 
-  // Load session or recent sessions
-  const loadSession = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
+  // Navigate to a specific question
+  const goToQuestion = useCallback(
+    (index: number, targetQuestions?: QuestionData[]) => {
+      stopQuestionSpeech();
+      setCurrentIndex(index);
+      setTimeLeft(180);
+      setIsTimerRunning(true);
+      setShowHint(false);
 
-      if (!sessionId) {
-        const res = await fetch("/api/interview-session");
-        const data = await res.json();
-        if (data.sessions) {
-          setRecentSessions(data.sessions);
+      const questionsPool = targetQuestions || session?.questions;
+      if (autoRead && questionsPool?.[index]) {
+        const qText = questionsPool[index].questionText;
+        setTimeout(() => {
+          speakQuestion(qText);
+        }, 350);
+      }
+    },
+    [autoRead, session?.questions, speakQuestion, stopQuestionSpeech],
+  );
+
+  // Load session or recent sessions on mount
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function loadData() {
+      try {
+        if (!sessionId) {
+          const res = await fetch("/api/interview-session");
+          const data = await res.json();
+          if (!isCancelled) {
+            if (data.sessions) {
+              setRecentSessions(data.sessions);
+            }
+            setLoading(false);
+          }
+          return;
         }
-        setLoading(false);
-        return;
+
+        const res = await fetch(`/api/interview-session?id=${sessionId}`);
+        const data = await res.json();
+        if (isCancelled) return;
+
+        if (!res.ok || data.error) {
+          setError(data.error || "Failed to load session");
+          setLoading(false);
+          return;
+        }
+
+        setSession(data.session);
+
+        // Find first unanswered question
+        const firstUnansweredIndex = data.session.questions.findIndex(
+          (q: QuestionData) => !q.answer,
+        );
+
+        if (firstUnansweredIndex !== -1) {
+          setCurrentIndex(firstUnansweredIndex);
+          if (autoRead && data.session.questions[firstUnansweredIndex]) {
+            setTimeout(() => {
+              speakQuestion(
+                data.session.questions[firstUnansweredIndex].questionText,
+              );
+            }, 500);
+          }
+        } else if (data.session.questions.length > 0) {
+          setIsInterviewFinished(true);
+        }
+      } catch (err) {
+        console.error("Error loading session:", err);
+        if (!isCancelled) {
+          setError("An unexpected error occurred while loading the interview.");
+        }
+      } finally {
+        if (!isCancelled) {
+          setLoading(false);
+        }
       }
-
-      const res = await fetch(`/api/interview-session?id=${sessionId}`);
-      const data = await res.json();
-
-      if (!res.ok || data.error) {
-        setError(data.error || "Failed to load session");
-        return;
-      }
-
-      setSession(data.session);
-
-      // Find first unanswered question
-      const firstUnansweredIndex = data.session.questions.findIndex(
-        (q: QuestionData) => !q.answer
-      );
-
-      if (firstUnansweredIndex !== -1) {
-        setCurrentIndex(firstUnansweredIndex);
-      } else if (data.session.questions.length > 0) {
-        setIsInterviewFinished(true);
-      }
-    } catch (err) {
-      console.error("Error loading session:", err);
-      setError("An unexpected error occurred while loading the interview.");
-    } finally {
-      setLoading(false);
     }
-  }, [sessionId]);
 
-  useEffect(() => {
-    loadSession();
-  }, [loadSession]);
+    loadData();
 
-  // Reset timer on question change
-  useEffect(() => {
-    setTimeLeft(180);
-    setIsTimerRunning(true);
-    setShowHint(false);
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      setIsSpeakingQuestion(false);
-    }
-  }, [currentIndex]);
+    return () => {
+      isCancelled = true;
+    };
+  }, [sessionId, autoRead, speakQuestion]);
 
   // Timer countdown
   useEffect(() => {
-    if (!isTimerRunning || timeLeft <= 0 || isInterviewFinished || showEvaluationModal) {
+    if (
+      !isTimerRunning ||
+      timeLeft <= 0 ||
+      isInterviewFinished ||
+      showEvaluationModal
+    ) {
       return;
     }
 
@@ -161,30 +235,9 @@ function InterviewRoom() {
     return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
   };
 
-  // Text to Speech for question
-  const handleSpeakQuestion = (text: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      alert("Text-to-speech is not supported on this browser.");
-      return;
-    }
-
-    if (isSpeakingQuestion) {
-      window.speechSynthesis.cancel();
-      setIsSpeakingQuestion(false);
-      return;
-    }
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.95;
-    utterance.onend = () => setIsSpeakingQuestion(false);
-    utterance.onerror = () => setIsSpeakingQuestion(false);
-
-    setIsSpeakingQuestion(true);
-    window.speechSynthesis.speak(utterance);
-  };
-
   // Submit Answer & Evaluate with AI
   const handleSubmitAnswer = async (answerText: string) => {
+    stopQuestionSpeech();
     if (!session) return;
     const currentQuestion = session.questions[currentIndex];
     if (!currentQuestion) return;
@@ -242,10 +295,15 @@ function InterviewRoom() {
   };
 
   const handleSkipQuestion = () => {
+    stopQuestionSpeech();
     if (!session) return;
-    if (confirm("Are you sure you want to skip this question? You can return to it later.")) {
+    if (
+      confirm(
+        "Are you sure you want to skip this question? You can return to it later.",
+      )
+    ) {
       if (currentIndex + 1 < session.questions.length) {
-        setCurrentIndex((prev) => prev + 1);
+        goToQuestion(currentIndex + 1);
       } else {
         setIsInterviewFinished(true);
       }
@@ -253,13 +311,14 @@ function InterviewRoom() {
   };
 
   const handleNextQuestion = () => {
+    stopQuestionSpeech();
     setShowEvaluationModal(false);
     setCurrentEvaluation(null);
 
     if (!session) return;
 
     if (currentIndex + 1 < session.questions.length) {
-      setCurrentIndex((prev) => prev + 1);
+      goToQuestion(currentIndex + 1);
     } else {
       setIsInterviewFinished(true);
     }
@@ -270,7 +329,9 @@ function InterviewRoom() {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center">
         <Loader2 className="h-10 w-10 text-indigo-600 animate-spin mb-4" />
-        <p className="text-sm font-medium text-gray-600">Preparing your mock interview room...</p>
+        <p className="text-sm font-medium text-gray-600">
+          Preparing your mock interview room...
+        </p>
       </div>
     );
   }
@@ -283,9 +344,12 @@ function InterviewRoom() {
           <div className="rounded-2xl bg-indigo-50 p-4 w-fit mx-auto text-indigo-600 mb-4">
             <Sparkles className="h-8 w-8" />
           </div>
-          <h1 className="text-3xl font-bold text-gray-900">AI Mock Interview Room</h1>
+          <h1 className="text-3xl font-bold text-gray-900">
+            AI Mock Interview Room
+          </h1>
           <p className="mt-2 text-gray-600 max-w-md mx-auto">
-            Choose an existing session to resume or generate tailored questions from your resume.
+            Choose an existing session to resume or generate tailored questions
+            from your resume.
           </p>
 
           <div className="mt-6 flex justify-center gap-4">
@@ -301,19 +365,30 @@ function InterviewRoom() {
 
         {recentSessions.length > 0 && (
           <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-gray-900 mb-4">Your Practice Sessions</h2>
+            <h2 className="text-lg font-bold text-gray-900 mb-4">
+              Your Practice Sessions
+            </h2>
             <div className="divide-y divide-gray-100">
               {recentSessions.map((s) => (
-                <div key={s.id} className="py-3.5 flex items-center justify-between">
+                <div
+                  key={s.id}
+                  className="py-3.5 flex items-center justify-between"
+                >
                   <div>
-                    <h3 className="text-sm font-semibold text-gray-900">{s.role}</h3>
+                    <h3 className="text-sm font-semibold text-gray-900">
+                      {s.role}
+                    </h3>
                     <div className="flex items-center gap-2 mt-1 text-xs text-gray-500">
-                      <span className="capitalize px-2 py-0.5 rounded bg-gray-100 font-medium">{s.difficulty}</span>
+                      <span className="capitalize px-2 py-0.5 rounded bg-gray-100 font-medium">
+                        {s.difficulty}
+                      </span>
                       <span>•</span>
                       <span>{s._count?.questions || 0} Questions</span>
                       <span>•</span>
                       <span className="capitalize font-semibold text-indigo-600">
-                        {s.status === "COMPLETED" ? "✅ Completed" : "⏳ In Progress"}
+                        {s.status === "COMPLETED"
+                          ? "✅ Completed"
+                          : "⏳ In Progress"}
                       </span>
                     </div>
                   </div>
@@ -342,7 +417,9 @@ function InterviewRoom() {
           <AlertCircle className="h-8 w-8" />
         </div>
         <h2 className="text-2xl font-bold text-gray-900">Session Not Found</h2>
-        <p className="mt-2 text-sm text-gray-600">{error || "Could not find the requested interview session."}</p>
+        <p className="mt-2 text-sm text-gray-600">
+          {error || "Could not find the requested interview session."}
+        </p>
         <Link
           href="/dashboard"
           className="mt-6 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
@@ -356,7 +433,9 @@ function InterviewRoom() {
   const questions = session.questions || [];
   const currentQuestion = questions[currentIndex];
   const answeredCount = questions.filter((q) => q.answer !== null).length;
-  const progressPercent = Math.round((answeredCount / Math.max(1, questions.length)) * 100);
+  const progressPercent = Math.round(
+    (answeredCount / Math.max(1, questions.length)) * 100,
+  );
 
   // 4. Finished Report Card State
   if (isInterviewFinished) {
@@ -368,22 +447,36 @@ function InterviewRoom() {
             <Trophy className="h-10 w-10" />
           </div>
 
-          <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">Interview Completed!</h1>
+          <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">
+            Interview Completed!
+          </h1>
           <p className="mt-2 text-gray-600">
-            Great job! You have answered all questions for the <strong className="text-gray-900">{session.role}</strong> mock interview.
+            Great job! You have answered all questions for the{" "}
+            <strong className="text-gray-900">{session.role}</strong> mock
+            interview.
           </p>
 
           <div className="mt-8 mx-auto w-fit rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 p-8 text-white shadow-lg shadow-indigo-100">
-            <p className="text-xs uppercase tracking-wider font-semibold opacity-80">Overall STAR Score</p>
-            <p className="mt-2 text-5xl sm:text-6xl font-black">{totalScore}%</p>
+            <p className="text-xs uppercase tracking-wider font-semibold opacity-80">
+              Overall STAR Score
+            </p>
+            <p className="mt-2 text-5xl sm:text-6xl font-black">
+              {totalScore}%
+            </p>
             <p className="mt-2 text-xs font-medium opacity-90">
-              {totalScore >= 80 ? "🎉 Outstanding Mastery" : totalScore >= 60 ? "👍 Solid Performance" : "📚 Needs Practice"}
+              {totalScore >= 80
+                ? "🎉 Outstanding Mastery"
+                : totalScore >= 60
+                  ? "👍 Solid Performance"
+                  : "📚 Needs Practice"}
             </p>
           </div>
 
           <div className="mt-12 text-left">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-gray-900">Question Breakdown & Feedback</h2>
+              <h2 className="text-lg font-bold text-gray-900">
+                Question Breakdown & Feedback
+              </h2>
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -396,16 +489,23 @@ function InterviewRoom() {
 
             <div className="divide-y divide-gray-100 rounded-2xl border border-gray-200 overflow-hidden">
               {questions.map((q, idx) => (
-                <div key={q.id} className="p-4 sm:p-6 bg-white hover:bg-gray-50/50 transition">
+                <div
+                  key={q.id}
+                  className="p-4 sm:p-6 bg-white hover:bg-gray-50/50 transition"
+                >
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <div className="flex items-center gap-2 mb-1">
-                        <span className="text-xs font-bold text-gray-500">Q{idx + 1}</span>
+                        <span className="text-xs font-bold text-gray-500">
+                          Q{idx + 1}
+                        </span>
                         <span className="capitalize text-[11px] font-semibold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
                           {q.type}
                         </span>
                       </div>
-                      <p className="font-semibold text-gray-900 text-sm">{q.questionText}</p>
+                      <p className="font-semibold text-gray-900 text-sm">
+                        {q.questionText}
+                      </p>
                     </div>
 
                     <div className="flex-shrink-0 text-right">
@@ -414,11 +514,12 @@ function InterviewRoom() {
                           (q.answer?.score || 0) >= 80
                             ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                             : (q.answer?.score || 0) >= 60
-                            ? "bg-amber-50 text-amber-700 border border-amber-200"
-                            : "bg-rose-50 text-rose-700 border border-rose-200"
+                              ? "bg-amber-50 text-amber-700 border border-amber-200"
+                              : "bg-rose-50 text-rose-700 border border-rose-200"
                         }`}
                       >
-                        {q.answer?.score !== undefined && q.answer?.score !== null
+                        {q.answer?.score !== undefined &&
+                        q.answer?.score !== null
                           ? `${q.answer.score}%`
                           : "Skipped"}
                       </span>
@@ -427,14 +528,20 @@ function InterviewRoom() {
 
                   {q.answer?.answerText && (
                     <div className="mt-3 rounded-xl bg-gray-50 p-3.5 text-xs text-gray-700 border border-gray-100">
-                      <p className="font-semibold text-gray-800 mb-1">Your Response:</p>
-                      <p className="italic text-gray-600 leading-relaxed">&ldquo;{q.answer.answerText}&rdquo;</p>
+                      <p className="font-semibold text-gray-800 mb-1">
+                        Your Response:
+                      </p>
+                      <p className="italic text-gray-600 leading-relaxed">
+                        &ldquo;{q.answer.answerText}&rdquo;
+                      </p>
                     </div>
                   )}
 
                   {q.answer?.feedback && (
                     <p className="mt-2 text-xs text-indigo-900 bg-indigo-50/50 p-3 rounded-xl border border-indigo-100 leading-relaxed">
-                      💬 <strong className="text-indigo-950">AI Feedback:</strong> {q.answer.feedback}
+                      💬{" "}
+                      <strong className="text-indigo-950">AI Feedback:</strong>{" "}
+                      {q.answer.feedback}
                     </p>
                   )}
                 </div>
@@ -499,7 +606,11 @@ function InterviewRoom() {
             className="rounded-xl border border-gray-200 bg-white p-2 text-gray-600 hover:bg-gray-50 transition cursor-pointer"
             title={isTimerRunning ? "Pause Timer" : "Resume Timer"}
           >
-            {isTimerRunning ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 text-emerald-600" />}
+            {isTimerRunning ? (
+              <Pause className="h-4 w-4" />
+            ) : (
+              <Play className="h-4 w-4 text-emerald-600" />
+            )}
           </button>
         </div>
       </div>
@@ -513,17 +624,19 @@ function InterviewRoom() {
             <button
               key={q.id}
               type="button"
-              onClick={() => setCurrentIndex(idx)}
+              onClick={() => goToQuestion(idx)}
               className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition flex-shrink-0 cursor-pointer ${
                 isCurrent
                   ? "bg-indigo-600 text-white shadow-sm"
                   : isAnswered
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
-                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                    : "bg-gray-100 text-gray-600 hover:bg-gray-200"
               }`}
             >
               <span>Q{idx + 1}</span>
-              {isAnswered && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
+              {isAnswered && (
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              )}
             </button>
           );
         })}
@@ -545,6 +658,28 @@ function InterviewRoom() {
         </div>
       </div>
 
+      {/* AI Interviewer Persona & Voice Controls */}
+      {currentQuestion && isTTSSupported && (
+        <div className="mb-6">
+          <AIInterviewerCard
+            isSpeaking={isSpeaking}
+            isPaused={isPaused}
+            isSupported={isTTSSupported}
+            persona={persona}
+            rate={ttsRate}
+            autoRead={autoRead}
+            interviewerRole={`${session.role} Interviewer`}
+            onSpeak={() => speakQuestion(currentQuestion.questionText)}
+            onPause={pauseQuestionSpeech}
+            onResume={resumeQuestionSpeech}
+            onStop={stopQuestionSpeech}
+            onToggleAutoRead={handleToggleAutoRead}
+            onPersonaChange={setPersona}
+            onRateChange={setTTSRate}
+          />
+        </div>
+      )}
+
       {/* Main Question Card */}
       {currentQuestion && (
         <div className="space-y-6">
@@ -562,15 +697,23 @@ function InterviewRoom() {
               {/* TTS Listen Button */}
               <button
                 type="button"
-                onClick={() => handleSpeakQuestion(currentQuestion.questionText)}
+                onClick={() => {
+                  if (isSpeaking) {
+                    stopQuestionSpeech();
+                  } else {
+                    speakQuestion(currentQuestion.questionText);
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border transition cursor-pointer ${
-                  isSpeakingQuestion
+                  isSpeaking && !isPaused
                     ? "bg-indigo-50 border-indigo-200 text-indigo-700 animate-pulse"
                     : "bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100"
                 }`}
               >
                 <Volume2 className="h-3.5 w-3.5 text-indigo-600" />
-                <span>{isSpeakingQuestion ? "Stop Reading" : "Listen (TTS)"}</span>
+                <span>
+                  {isSpeaking && !isPaused ? "Stop Reading" : "Listen (TTS)"}
+                </span>
               </button>
             </div>
 
@@ -582,8 +725,11 @@ function InterviewRoom() {
               <div className="mt-4 rounded-xl bg-amber-50 p-4 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
                 <Lightbulb className="h-4 w-4 flex-shrink-0 mt-0.5 text-amber-600" />
                 <div>
-                  <strong className="font-semibold">Interview Tip:</strong> Apply the{" "}
-                  <strong>STAR framework</strong> (Situation, Task, Action, Result). State the problem, your exact technical responsibility, the tools or algorithms you used, and the quantifiable outcome.
+                  <strong className="font-semibold">Interview Tip:</strong>{" "}
+                  Apply the <strong>STAR framework</strong> (Situation, Task,
+                  Action, Result). State the problem, your exact technical
+                  responsibility, the tools or algorithms you used, and the
+                  quantifiable outcome.
                 </div>
               </div>
             )}
@@ -591,7 +737,9 @@ function InterviewRoom() {
 
           {/* Answer Input Component with Speech-to-Text */}
           <div>
-            <h3 className="text-sm font-bold text-gray-900 mb-2">Your Response</h3>
+            <h3 className="text-sm font-bold text-gray-900 mb-2">
+              Your Response
+            </h3>
             <AnswerBox
               key={currentQuestion.id}
               questionId={currentQuestion.id}
@@ -616,15 +764,19 @@ function InterviewRoom() {
                     currentEvaluation.score >= 80
                       ? "bg-emerald-50 text-emerald-600"
                       : currentEvaluation.score >= 60
-                      ? "bg-amber-50 text-amber-600"
-                      : "bg-rose-50 text-rose-600"
+                        ? "bg-amber-50 text-amber-600"
+                        : "bg-rose-50 text-rose-600"
                   }`}
                 >
                   <Award className="h-6 w-6" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-gray-900">Answer Evaluation</h3>
-                  <p className="text-xs text-gray-500">AI STAR Rubric Breakdown</p>
+                  <h3 className="text-lg font-bold text-gray-900">
+                    Answer Evaluation
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    AI STAR Rubric Breakdown
+                  </p>
                 </div>
               </div>
 
@@ -634,8 +786,8 @@ function InterviewRoom() {
                   currentEvaluation.score >= 80
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                     : currentEvaluation.score >= 60
-                    ? "bg-amber-50 text-amber-700 border-amber-200"
-                    : "bg-rose-50 text-rose-700 border-rose-200"
+                      ? "bg-amber-50 text-amber-700 border-amber-200"
+                      : "bg-rose-50 text-rose-700 border-rose-200"
                 }`}
               >
                 {currentEvaluation.score} / 100
@@ -688,7 +840,9 @@ function InterviewRoom() {
               {/* Model Answer */}
               {currentEvaluation.modelAnswer && (
                 <div>
-                  <h4 className="font-bold text-indigo-700 mb-1">Ideal Model Answer</h4>
+                  <h4 className="font-bold text-indigo-700 mb-1">
+                    Ideal Model Answer
+                  </h4>
                   <p className="text-xs text-indigo-900 bg-indigo-50/70 p-3.5 rounded-xl border border-indigo-100 leading-relaxed">
                     {currentEvaluation.modelAnswer}
                   </p>
@@ -704,7 +858,9 @@ function InterviewRoom() {
                 className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition cursor-pointer"
               >
                 <span>
-                  {currentIndex + 1 < questions.length ? "Continue to Next Question" : "View Final Report Card"}
+                  {currentIndex + 1 < questions.length
+                    ? "Continue to Next Question"
+                    : "View Final Report Card"}
                 </span>
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -722,7 +878,9 @@ export default function InterviewPage() {
       fallback={
         <div className="min-h-[70vh] flex flex-col items-center justify-center">
           <Loader2 className="h-10 w-10 text-indigo-600 animate-spin mb-4" />
-          <p className="text-sm font-medium text-gray-600">Loading interview room...</p>
+          <p className="text-sm font-medium text-gray-600">
+            Loading interview room...
+          </p>
         </div>
       }
     >
