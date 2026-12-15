@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-
 import { ai } from "@/app/lib/gemini";
 import { prisma, ensureUser } from "@/app/lib/prisma";
-
 
 export async function POST(req: NextRequest) {
   try {
@@ -62,6 +60,7 @@ Evaluate the response rigorously based on:
 1. Technical depth and accuracy
 2. Structure & Clarity (STAR method: Situation, Task, Action, Result)
 3. Relevance and completeness
+4. Conversational Elaboration: If the answer includes an "[Interviewer Spoken Follow-Up]" and "[Candidate Follow-Up Elaboration]", evaluate how effectively the candidate answered the interviewer's follow-up probe and deepened their technical explanation.
 
 Return ONLY a valid JSON object with the exact schema below (no markdown formatting, no code blocks):
 {
@@ -79,7 +78,7 @@ Return ONLY a valid JSON object with the exact schema below (no markdown formatt
     });
 
     let rawText = result.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    rawText = rawText.replace(/```json/g, "").replace(/```/g, "").trim();
+    rawText = rawText.replace(/\`\`\`json/g, "").replace(/\`\`\`/g, "").trim();
 
     let evaluation = {
       score: 70,
@@ -92,14 +91,26 @@ Return ONLY a valid JSON object with the exact schema below (no markdown formatt
     try {
       const parsed = JSON.parse(rawText);
       evaluation = {
-        score: typeof parsed.score === "number" ? Math.min(100, Math.max(0, parsed.score)) : 70,
+        score:
+          typeof parsed.score === "number"
+            ? Math.min(100, Math.max(0, parsed.score))
+            : 70,
         feedback: parsed.feedback || "Answer evaluated.",
-        strengths: Array.isArray(parsed.strengths) ? parsed.strengths : ["Clear effort"],
-        improvements: Array.isArray(parsed.improvements) ? parsed.improvements : ["Add specific examples"],
-        modelAnswer: parsed.modelAnswer || "Structure answers with Situation, Task, Action, Result.",
+        strengths: Array.isArray(parsed.strengths)
+          ? parsed.strengths
+          : ["Clear effort"],
+        improvements: Array.isArray(parsed.improvements)
+          ? parsed.improvements
+          : ["Add specific examples"],
+        modelAnswer:
+          parsed.modelAnswer ||
+          "Structure answers with Situation, Task, Action, Result.",
       };
     } catch (parseErr) {
-      console.warn("Failed to parse AI evaluation JSON, using fallback structure:", parseErr);
+      console.warn(
+        "Failed to parse AI evaluation JSON, using fallback structure:",
+        parseErr
+      );
     }
 
     // Upsert AnswerSubmission in database
@@ -132,7 +143,8 @@ Return ONLY a valid JSON object with the exact schema below (no markdown formatt
 
     const totalQuestions = allQuestions.length;
     const answeredQuestions = allQuestions.filter((q) => q.answer !== null);
-    const isCompleted = totalQuestions > 0 && answeredQuestions.length >= totalQuestions;
+    const isCompleted =
+      totalQuestions > 0 && answeredQuestions.length >= totalQuestions;
 
     const scores = answeredQuestions.map((q) => q.answer?.score || 0);
     const overallScore =

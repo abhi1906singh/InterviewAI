@@ -10,7 +10,7 @@ Welcome to the engineering documentation and implementation tracking index for *
 | ----------- | --------------------------------------------------- | -------------- | ------------------------------------------------------------------------ |
 | **Phase 1** | **Foundations, Auth & Data Persistence**            | `✅ COMPLETED` | [Phase 1 Documentation](./PHASE_1_FOUNDATIONS_AND_PERSISTENCE.md)        |
 | **Phase 2** | **Mock Interview Room, STT & STAR Evaluation**      | `✅ COMPLETED` | [Phase 2 Documentation](./PHASE_2_MOCK_INTERVIEW_ROOM_AND_STT.md)        |
-| **Phase 3** | **Voice Synthesis (TTS) & Multimodal Coding**       | `⏳ UPCOMING`  | [Phase 3 Documentation](./PHASE_3_VOICE_AND_MULTIMODAL.md)               |
+| **Phase 3** | **Voice Synthesis (TTS) & Conversational STT/Gemini** | `🚀 IN PROGRESS (Steps 1 & 2 Complete)` | [Phase 3 Documentation](./PHASE_3_VOICE_AND_MULTIMODAL.md)               |
 | **Phase 4** | **Production Hardening, Rate Limiting & Analytics** | `📅 PLANNED`   | [Phase 4 Documentation](./PHASE_4_PRODUCTION_HARDENING_AND_ANALYTICS.md) |
 
 ---
@@ -45,10 +45,12 @@ interview-ai/
 │   ├── api/
 │   │   ├── evaluate-answer/        # STAR method answer evaluation
 │   │   ├── generate-questions/     # Tailored question generator
+│   │   ├── interview-followup/     # Dynamic conversational probing (STT -> Gemini -> TTS)
 │   │   ├── interview-session/      # Session retrieval API
 │   │   └── parse-resume/           # PDF parser and skill extractor
 │   ├── components/
-│   │   ├── AnswerBox.tsx           # Voice STT & Text answer input
+│   │   ├── AIInterviewerCard.tsx   # Voice interviewer visualizer & persona controls
+│   │   ├── AnswerBox.tsx           # Voice STT & multi-turn conversational answer input
 │   │   ├── Navbar.tsx              # Active route navigation header
 │   │   ├── QuestionCard.tsx        # Question preview card
 │   │   ├── QuestionGenerator.tsx   # Customization controls
@@ -56,7 +58,8 @@ interview-ai/
 │   │   └── UploadBox.tsx           # Drag-and-drop resume uploader
 │   ├── dashboard/page.tsx          # Metrics, recent sessions & resumes
 │   ├── hooks/
-│   │   └── useSpeechToText.ts      # Web Speech API STT voice hook
+│   │   ├── useSpeechToText.ts      # Web Speech API STT voice hook
+│   │   └── useTextToSpeech.ts      # Browser SpeechSynthesis TTS voice hook
 │   ├── interview/page.tsx          # Turn-by-turn mock interview room
 │   ├── lib/
 │   │   ├── gemini.ts               # Shared Google Gemini singleton
