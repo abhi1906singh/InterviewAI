@@ -1,7 +1,9 @@
 import { auth } from "@clerk/nextjs/server";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { prisma, ensureUser } from "@/app/lib/prisma";
+import DashboardAuthGate, {
+  DashboardSyncReset,
+} from "@/app/components/DashboardAuthGate";
 import {
   FileText,
   PlayCircle,
@@ -9,18 +11,12 @@ import {
   ArrowRight,
   Clock,
   Award,
+  AlertTriangle,
 } from "lucide-react";
 
-export default async function DashboardPage() {
-  const { userId } = await auth();
-
-  if (!userId) {
-    redirect("/sign-in");
-  }
-
+async function loadDashboardData(userId: string) {
   await ensureUser(userId);
 
-  // Fetch user's resumes and interview sessions
   const [resumes, sessions] = await Promise.all([
     prisma.resume.findMany({
       where: { userId },
@@ -39,6 +35,32 @@ export default async function DashboardPage() {
     }),
   ]);
 
+  return { resumes, sessions };
+}
+
+export default async function DashboardPage() {
+  const { userId } = await auth();
+
+  if (!userId) {
+    return <DashboardAuthGate />;
+  }
+
+  let resumes: Awaited<ReturnType<typeof loadDashboardData>>["resumes"] = [];
+  let sessions: Awaited<ReturnType<typeof loadDashboardData>>["sessions"] = [];
+  let dbUnavailable = false;
+
+  try {
+    const data = await loadDashboardData(userId);
+    resumes = data.resumes;
+    sessions = data.sessions;
+  } catch (error) {
+    console.warn(
+      "Dashboard database query failed:",
+      error instanceof Error ? error.message : error,
+    );
+    dbUnavailable = true;
+  }
+
   const completedSessions = sessions.filter((s) => s.status === "COMPLETED");
   const avgScore =
     completedSessions.length > 0
@@ -50,6 +72,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      <DashboardSyncReset />
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-gray-200 pb-6 mb-8">
         <div>
@@ -72,6 +95,24 @@ export default async function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      {/* Database Connection Warning */}
+      {dbUnavailable && (
+        <div className="mb-8 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">
+              Unable to reach the PostgreSQL database server
+            </p>
+            <p className="mt-1 text-amber-800">
+              Verify that your Supabase/PostgreSQL instance is active (not
+              paused), check your network/firewall for port 5432/6543, and
+              confirm <code className="font-mono">DATABASE_URL</code> in{" "}
+              <code className="font-mono">.env.local</code>.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Stats Overview Cards */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-3 mb-10">

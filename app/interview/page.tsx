@@ -86,6 +86,15 @@ function InterviewRoom() {
     useState<boolean>(false);
   const [showHint, setShowHint] = useState<boolean>(false);
 
+  // Dynamic Follow-Up Probing State (Audio-to-Text First: STT -> Gemini -> TTS)
+  const [activeFollowUp, setActiveFollowUp] = useState<{
+    question: string;
+    reaction?: string;
+    focus?: string;
+  } | null>(null);
+  const [isGeneratingFollowUp, setIsGeneratingFollowUp] =
+    useState<boolean>(false);
+
   // Text-to-Speech Voice Engine
   const {
     isSpeaking,
@@ -129,6 +138,8 @@ function InterviewRoom() {
   const goToQuestion = useCallback(
     (index: number, targetQuestions?: QuestionData[]) => {
       stopQuestionSpeech();
+      setActiveFollowUp(null);
+      setIsGeneratingFollowUp(false);
       setCurrentIndex(index);
       setTimeLeft(180);
       setIsTimerRunning(true);
@@ -235,9 +246,65 @@ function InterviewRoom() {
     return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
   };
 
+  // Request Interviewer Follow-Up (Audio-to-Text -> Gemini -> TTS)
+  const handleRequestFollowUp = async (candidateAnswer: string) => {
+    stopQuestionSpeech();
+    if (!session) return;
+    const currentQuestion = session.questions[currentIndex];
+    if (!currentQuestion) return;
+
+    try {
+      setIsGeneratingFollowUp(true);
+      const res = await fetch("/api/interview-followup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionText: currentQuestion.questionText,
+          candidateAnswer,
+          role: session.role,
+          difficulty: session.difficulty,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        alert(
+          data.error ||
+            "Failed to generate interviewer follow-up. Please try again.",
+        );
+        return;
+      }
+
+      const followUp = {
+        question: data.followUpQuestion,
+        reaction: data.interviewerReaction,
+        focus: data.probingFocus,
+      };
+      setActiveFollowUp(followUp);
+
+      // Speak follow-up question out loud via TTS
+      setTimeout(() => {
+        speakQuestion(data.followUpQuestion);
+      }, 350);
+    } catch (err) {
+      console.error("Follow-up error:", err);
+      alert("Failed to connect to AI interviewer. Please try again.");
+    } finally {
+      setIsGeneratingFollowUp(false);
+    }
+  };
+
+  const handleReplayFollowUp = () => {
+    if (activeFollowUp?.question) {
+      speakQuestion(activeFollowUp.question);
+    }
+  };
+
   // Submit Answer & Evaluate with AI
   const handleSubmitAnswer = async (answerText: string) => {
     stopQuestionSpeech();
+    setActiveFollowUp(null);
+    setIsGeneratingFollowUp(false);
     if (!session) return;
     const currentQuestion = session.questions[currentIndex];
     if (!currentQuestion) return;
@@ -296,6 +363,8 @@ function InterviewRoom() {
 
   const handleSkipQuestion = () => {
     stopQuestionSpeech();
+    setActiveFollowUp(null);
+    setIsGeneratingFollowUp(false);
     if (!session) return;
     if (
       confirm(
@@ -312,6 +381,8 @@ function InterviewRoom() {
 
   const handleNextQuestion = () => {
     stopQuestionSpeech();
+    setActiveFollowUp(null);
+    setIsGeneratingFollowUp(false);
     setShowEvaluationModal(false);
     setCurrentEvaluation(null);
 
@@ -669,10 +740,22 @@ function InterviewRoom() {
             rate={ttsRate}
             autoRead={autoRead}
             interviewerRole={`${session.role} Interviewer`}
+            activeDialogue={
+              activeFollowUp
+                ? {
+                    type: "followup",
+                    text: activeFollowUp.question,
+                    reaction: activeFollowUp.reaction,
+                    focus: activeFollowUp.focus,
+                  }
+                : null
+            }
+            isThinking={isGeneratingFollowUp}
             onSpeak={() => speakQuestion(currentQuestion.questionText)}
             onPause={pauseQuestionSpeech}
             onResume={resumeQuestionSpeech}
             onStop={stopQuestionSpeech}
+            onReplayFollowUp={handleReplayFollowUp}
             onToggleAutoRead={handleToggleAutoRead}
             onPersonaChange={setPersona}
             onRateChange={setTTSRate}
@@ -745,6 +828,10 @@ function InterviewRoom() {
               questionId={currentQuestion.id}
               questionText={currentQuestion.questionText}
               onSubmit={handleSubmitAnswer}
+              onRequestFollowUp={handleRequestFollowUp}
+              onReplayFollowUp={handleReplayFollowUp}
+              activeFollowUp={activeFollowUp}
+              isGeneratingFollowUp={isGeneratingFollowUp}
               onAskHint={() => setShowHint((prev) => !prev)}
               onSkip={handleSkipQuestion}
               isLoading={isEvaluating}

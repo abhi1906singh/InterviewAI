@@ -6,8 +6,17 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
 
+const connectionString = process.env.DATABASE_URL || process.env.DIRECT_URL;
+
+if (!connectionString) {
+  throw new Error(
+    "Missing database connection string. Set DATABASE_URL (or DIRECT_URL) in .env.local or .env."
+  );
+}
+
 const adapter = new PrismaPg({
-  connectionString: process.env.DATABASE_URL!,
+  connectionString,
+  connectionTimeoutMillis: 10_000,
 });
 
 export const prisma =
@@ -53,7 +62,10 @@ export async function ensureUser(userId: string) {
       },
     });
   } catch (error) {
-    console.error("Error in ensureUser:", error);
+    console.warn(
+      "Error in ensureUser:",
+      error instanceof Error ? error.message : error
+    );
     return null;
   }
 }
