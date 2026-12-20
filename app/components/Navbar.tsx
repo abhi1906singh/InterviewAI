@@ -26,6 +26,7 @@ export default function Navbar() {
             <>
               <Link
                 href="/dashboard"
+                prefetch={false}
                 className={`text-sm font-medium transition ${
                   pathname === "/dashboard"
                     ? "text-indigo-600 font-semibold"
@@ -65,7 +66,11 @@ export default function Navbar() {
                   Sign In
                 </span>
               ) : (
-                <SignInButton mode="modal">
+                <SignInButton
+                  mode="modal"
+                  forceRedirectUrl="/dashboard"
+                  fallbackRedirectUrl="/dashboard"
+                >
                   <button className="text-sm font-medium text-gray-700 hover:text-indigo-600 transition cursor-pointer">
                     Sign In
                   </button>
@@ -77,7 +82,11 @@ export default function Navbar() {
                   Get Started
                 </span>
               ) : (
-                <SignUpButton mode="modal">
+                <SignUpButton
+                  mode="modal"
+                  forceRedirectUrl="/dashboard"
+                  fallbackRedirectUrl="/dashboard"
+                >
                   <button className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 transition cursor-pointer">
                     Get Started
                   </button>

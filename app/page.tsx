@@ -43,6 +43,7 @@ export default function Home() {
             <Show when="signed-in">
               <Link
                 href="/dashboard"
+                prefetch={false}
                 className="rounded-xl bg-indigo-600 px-6 py-3.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition flex items-center gap-2 cursor-pointer"
               >
                 Go to Dashboard
